@@ -1,7 +1,113 @@
-from fastapi import FastAPI
+import time
+from contextlib import asynccontextmanager
 
-app = FastAPI(title="Edge Cache Proxy")
+import httpx
+from fastapi import FastAPI, HTTPException, Request, Response
+
+import db
+from cache_manager import CacheManager, parse_bitrate, parse_segment_num
+from config import settings
+
+cache_manager = CacheManager()
+http_client: httpx.AsyncClient | None = None
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    global http_client
+    db.init_db()
+    http_client = httpx.AsyncClient(timeout=30.0)
+    try:
+        yield
+    finally:
+        await http_client.aclose()
+
+
+app = FastAPI(title="Edge Cache Proxy", lifespan=lifespan)
+
 
 @app.get("/health")
 def health():
-    return {"status": "healthy"}
+    return {"status": "healthy", "policy": settings.eviction_policy}
+
+
+@app.get("/stats")
+def stats():
+    return db.get_stats_summary()
+
+
+@app.get("/hls/{video_id}/{bitrate}/{filename}")
+async def serve_hls(
+    video_id: str,
+    bitrate: str,
+    filename: str,
+    request: Request,
+    client_id: str | None = None,
+):
+    if http_client is None:
+        raise HTTPException(status_code=503, detail="Proxy not initialized")
+
+    resolved_client = (
+        client_id
+        or request.headers.get("X-Client-Id")
+        or (request.client.host if request.client else "unknown")
+    )
+
+    # Playlists (.m3u8) are small metadata files; proxy directly without evicting .ts chunks
+    if filename.endswith(".m3u8"):
+        origin_url = f"{settings.origin_url}/{video_id}/{bitrate}/{filename}"
+        try:
+            resp = await http_client.get(origin_url)
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(status_code=exc.response.status_code, detail="Origin error") from exc
+        except httpx.RequestError as exc:
+            raise HTTPException(status_code=502, detail="Origin unreachable") from exc
+
+        return Response(
+            content=resp.content,
+            media_type="application/vnd.apple.mpegurl",
+            headers={"X-Cache": "BYPASS"},
+        )
+
+    if not filename.endswith(".ts"):
+        raise HTTPException(status_code=400, detail="Unsupported HLS file type")
+
+    start = time.perf_counter()
+    try:
+        data, is_hit = await cache_manager.get_or_fetch_segment(
+            http_client=http_client,
+            video_id=video_id,
+            bitrate_str=bitrate,
+            filename=filename,
+        )
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=exc.response.status_code, detail="Chunk not found on origin") from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=502, detail="Origin unreachable") from exc
+
+    latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
+    chunk_id = f"{video_id}/{bitrate}/{filename}"
+    segment_num = parse_segment_num(filename) or 0
+    bitrate_num = parse_bitrate(bitrate)
+
+    db.log_delivery(
+        client_id=resolved_client,
+        chunk_id=chunk_id,
+        video_id=video_id,
+        segment_num=segment_num,
+        bitrate=bitrate_num,
+        is_cache_hit=1 if is_hit else 0,
+        latency_ms=latency_ms,
+        bytes_served=len(data),
+        eviction_policy=settings.eviction_policy,
+    )
+
+    return Response(
+        content=data,
+        media_type="video/mp2t",
+        headers={
+            "X-Cache": "HIT" if is_hit else "MISS",
+            "X-Eviction-Policy": settings.eviction_policy,
+        },
+    )
