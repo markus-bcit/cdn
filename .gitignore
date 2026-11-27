@@ -1,2 +1,4 @@
 seg_*
 __pycache__/
+
+*.db
