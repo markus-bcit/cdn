@@ -346,3 +346,91 @@ def get_stats_summary() -> dict:
         "prefetch_bytes": int(origin_row["prefetch_bytes"]),
         "total_origin_bytes": int(origin_row["total_origin_bytes"]),
     }
+
+
+def get_content_breakdown() -> list[dict]:
+    """Return hit/miss counts and bandwidth stats grouped by video_id and bitrate."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                video_id,
+                bitrate,
+                COUNT(*) AS total_requests,
+                COALESCE(SUM(is_cache_hit), 0) AS hits,
+                COUNT(*) - COALESCE(SUM(is_cache_hit), 0) AS misses,
+                ROUND(100.0 * COALESCE(SUM(is_cache_hit), 0) / COUNT(*), 1) AS hit_rate_pct,
+                ROUND(COALESCE(AVG(latency_ms), 0), 2) AS avg_latency_ms,
+                COALESCE(SUM(bytes_served), 0) AS bytes_served,
+                COALESCE(SUM(CASE WHEN is_cache_hit = 0 THEN bytes_served ELSE 0 END), 0) AS backhaul_bytes
+            FROM delivery_log
+            GROUP BY video_id, bitrate
+            ORDER BY total_requests DESC, video_id ASC, bitrate ASC;
+            """
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_segment_hit_miss() -> list[dict]:
+    """Return per-video, per-segment hit and miss counts for edge visualization."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                video_id,
+                segment_num,
+                COALESCE(SUM(is_cache_hit), 0) AS hits,
+                COUNT(*) - COALESCE(SUM(is_cache_hit), 0) AS misses
+            FROM delivery_log
+            GROUP BY video_id, segment_num
+            ORDER BY video_id ASC, segment_num ASC;
+            """
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_chunk_inventory(limit: int = 80) -> dict:
+    """Return top cached chunks and most recently evicted chunks."""
+    with get_conn() as conn:
+        cached = conn.execute(
+            """
+            SELECT chunk_id, video_id, segment_num, bitrate, file_size,
+                   hit_count, last_accessed, cached_at
+            FROM chunks
+            WHERE is_cached = 1
+            ORDER BY hit_count DESC, last_accessed DESC
+            LIMIT ?;
+            """,
+            (limit,),
+        ).fetchall()
+        evicted = conn.execute(
+            """
+            SELECT chunk_id, video_id, segment_num, bitrate, file_size,
+                   hit_count, last_accessed, cached_at
+            FROM chunks
+            WHERE is_cached = 0
+            ORDER BY last_accessed DESC
+            LIMIT ?;
+            """,
+            (limit,),
+        ).fetchall()
+    return {
+        "cached": [dict(r) for r in cached],
+        "evicted": [dict(r) for r in evicted],
+    }
+
+
+def get_recent_deliveries(limit: int = 30) -> list[dict]:
+    """Return the most recent delivery_log entries."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, timestamp, client_id, chunk_id, video_id, segment_num,
+                   bitrate, is_cache_hit, latency_ms, bytes_served, eviction_policy
+            FROM delivery_log
+            ORDER BY id DESC
+            LIMIT ?;
+            """,
+            (limit,),
+        ).fetchall()
+    return [dict(r) for r in rows]

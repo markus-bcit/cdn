@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Edge CDN Admin — COMP 7171</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --hit: #22c55e;
+      --miss: #f59e0b;
+      --accent: #38bdf8;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+      line-height: 1.4;
+    }
+    .container { max-width: 1360px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px;
+    }
+    h1 { margin: 0; font-size: 1.2rem; display: flex; align-items: center; gap: 10px; }
+    h2 { margin: 0 0 10px 0; font-size: 1rem; color: #f8fafc; }
+    .badge {
+      font-size: 0.75rem; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+      text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .badge-lru { background: #1d4ed8; color: #dbeafe; }
+    .badge-video_aware { background: #0f766e; color: #ccfbf1; }
+    .badge-hit { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+    .badge-miss { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, select {
+      background: #0f172a; color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 7px 11px; font-size: 0.85rem; cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #0284c7; color: #fff; font-weight: 600; }
+    button.warn { border-color: #b45309; color: #fcd34d; }
+    .grid-kpis {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px;
+    }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+    }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-value { font-size: 1.5rem; font-weight: 700; margin-top: 4px; }
+    .kpi-sub { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+    .quota-bar {
+      width: 100%; height: 8px; background: #0f172a; border-radius: 999px; overflow: hidden; margin-top: 8px;
+    }
+    .quota-fill { height: 100%; background: var(--accent); transition: width 0.25s ease; }
+    .grid-2 { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
+    @media (max-width: 980px) { .grid-2 { grid-template-columns: 1fr; } }
+    video { width: 100%; max-height: 290px; background: #000; border-radius: 8px; margin-top: 10px; }
+    .bar-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+    .bar-meta { display: flex; justify-content: space-between; font-size: 0.83rem; }
+    .stacked-track {
+      height: 16px; background: #0f172a; border-radius: 5px; overflow: hidden; display: flex;
+    }
+    .stacked-hit { background: var(--hit); height: 100%; }
+    .stacked-miss { background: var(--miss); height: 100%; }
+    .legend { display: flex; gap: 14px; font-size: 0.8rem; color: var(--muted); margin-bottom: 10px; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+    .scroll-box { max-height: 310px; overflow-y: auto; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 10px; }
+    .tab-btn.active { background: #334155; border-color: var(--accent); }
+    .seg-chart-wrap { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+    .seg-box { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+    .seg-title { font-size: 0.85rem; font-weight: 600; margin-bottom: 6px; display: flex; justify-content: space-between; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .status-line { font-size: 0.8rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>
+        Edge CDN Node Monitor
+        <span id="policyBadge" class="badge badge-lru">lru</span>
+      </h1>
+      <div id="statusLine" class="status-line">Connecting...</div>
+    </div>
+    <div class="controls">
+      <label class="status-line">
+        <input id="autoRefresh" type="checkbox" checked /> Auto-refresh (1.5s)
+      </label>
+      <button onclick="resetEdge('lru')">Reset as LRU</button>
+      <button onclick="resetEdge('video_aware')">Reset as Video-Aware</button>
+      <button onclick="checkpointDb()">Checkpoint DB</button>
+    </div>
+  </header>
+
+  <section class="grid-kpis">
+    <div class="card">
+      <div class="kpi-label">Cache Disk Quota</div>
+      <div id="kpiQuota" class="kpi-value">0 / 200 MB</div>
+      <div id="kpiChunks" class="kpi-sub">0 cached · 0 evicted</div>
+      <div class="quota-bar"><div id="quotaFill" class="quota-fill" style="width:0%"></div></div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Cache Hit Rate</div>
+      <div id="kpiHitRate" class="kpi-value">0.0%</div>
+      <div id="kpiRequests" class="kpi-sub">0 hits / 0 requests</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Avg Delivery Latency</div>
+      <div id="kpiLatency" class="kpi-value">0.0 ms</div>
+      <div id="kpiOrigin" class="kpi-sub">0 origin fetches · 0 prefetches</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Client Backhaul Saved</div>
+      <div id="kpiSaved" class="kpi-value">0.0 MB</div>
+      <div id="kpiOriginBytes" class="kpi-sub">0.0 MB total origin traffic</div>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <h2>Content Hit vs. Miss Breakdown (by Video &amp; Bitrate)</h2>
+      <div class="legend">
+        <span><span class="dot" style="background:var(--hit)"></span>Cache Hits</span>
+        <span><span class="dot" style="background:var(--miss)"></span>Cache Misses</span>
+      </div>
+      <div id="contentBars"><div class="status-line">No segment deliveries logged yet.</div></div>
+      <div class="scroll-box" style="margin-top: 10px; max-height: 180px;">
+        <table>
+          <thead>
+            <tr><th>Video</th><th>Tier</th><th>Reqs</th><th>Hits</th><th>Misses</th><th>Hit %</th><th>Avg ms</th><th>Backhaul</th></tr>
+          </thead>
+          <tbody id="contentTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Live HLS Demo Player &amp; Quick Fetch</h2>
+      <div class="controls">
+        <select id="videoSelect">
+          <option value="bunny">bunny</option>
+          <option value="sintel">sintel</option>
+          <option value="tears">tears</option>
+        </select>
+        <select id="bitrateSelect">
+          <option value="480p">480p</option>
+          <option value="720p" selected>720p</option>
+          <option value="1080p">1080p</option>
+        </select>
+        <button class="primary" onclick="loadPlayer()">Load Stream</button>
+        <button class="warn" onclick="fetchBurst()">Fetch seg 0–4</button>
+      </div>
+      <div id="playerNote" class="status-line" style="margin-top:6px;">Ready. Stream requests tag client_id=demo-browser.</div>
+      <video id="hlsVideo" controls muted playsinline></video>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Segment-Level Hits vs. Misses by Video (seg_000 .. tail)</h2>
+    <div id="segmentCharts" class="seg-chart-wrap"><div class="status-line">Waiting for deliveries...</div></div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <h2>Edge Chunk Inventory (SQLite <span class="mono">chunks</span>)</h2>
+      <div class="tabs">
+        <button id="tabCached" class="tab-btn active" onclick="setInventoryTab('cached')">Cached on Disk</button>
+        <button id="tabEvicted" class="tab-btn" onclick="setInventoryTab('evicted')">Evicted</button>
+      </div>
+      <div class="scroll-box">
+        <table>
+          <thead>
+            <tr><th>Chunk</th><th>Size</th><th>Hits</th><th>Last Accessed (UTC)</th></tr>
+          </thead>
+          <tbody id="inventoryTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Recent Delivery Log (<span class="mono">delivery_log</span>)</h2>
+      <div class="scroll-box">
+        <table>
+          <thead>
+            <tr><th>Result</th><th>Chunk</th><th>Client</th><th>Latency</th><th>Policy</th></tr>
+          </thead>
+          <tbody id="recentTable"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+<script>
+  let inventoryTab = 'cached';
+  let latestData = null;
+  let hlsInstance = null;
+
+  const fmtMB = (b) => (b / (1024 * 1024)).toFixed(2) + ' MB';
+  const fmtKB = (b) => b >= 1024 * 1024 ? fmtMB(b) : (b / 1024).toFixed(0) + ' KB';
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+
+  function setInventoryTab(tab) {
+    inventoryTab = tab;
+    document.getElementById('tabCached').classList.toggle('active', tab === 'cached');
+    document.getElementById('tabEvicted').classList.toggle('active', tab === 'evicted');
+    if (latestData) renderInventory(latestData.inventory);
+  }
+
+  async function resetEdge(policy) {
+    await fetch(`/admin/reset?policy=${encodeURIComponent(policy)}`, { method: 'POST' });
+    await refresh();
+  }
+
+  async function checkpointDb() {
+    const res = await fetch('/admin/checkpoint', { method: 'POST' });
+    const data = await res.json();
+    document.getElementById('statusLine').textContent = `Checkpointed WAL at ${new Date().toLocaleTimeString()} (${data.stats.total_requests} requests)`;
+  }
+
+  function loadPlayer() {
+    const video = document.getElementById('videoSelect').value;
+    const bitrate = document.getElementById('bitrateSelect').value;
+    const url = `/hls/${video}/${bitrate}/index.m3u8?client_id=demo-browser`;
+    const videoEl = document.getElementById('hlsVideo');
+    const note = document.getElementById('playerNote');
+
+    if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
+
+    if (window.Hls && Hls.isSupported()) {
+      hlsInstance = new Hls({
+        xhrSetup: (xhr) => { xhr.setRequestHeader('X-Client-Id', 'demo-browser'); }
+      });
+      hlsInstance.loadSource(url);
+      hlsInstance.attachMedia(videoEl);
+      hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+        note.textContent = `Playing ${video}/${bitrate} via hls.js`;
+        videoEl.play().catch(() => {});
+      });
+      hlsInstance.on(Hls.Events.ERROR, (_, err) => {
+        if (err.fatal) note.textContent = `HLS error (${err.details}). Check container logs.`;
+      });
+    } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+      videoEl.src = url;
+      videoEl.play().catch(() => {});
+      note.textContent = `Playing ${video}/${bitrate} natively.`;
+    } else {
+      note.textContent = 'hls.js unavailable (offline?) — use "Fetch seg 0–4" to test chunks directly.';
+    }
+  }
+
+  async function fetchBurst() {
+    const video = document.getElementById('videoSelect').value;
+    const bitrate = document.getElementById('bitrateSelect').value;
+    const note = document.getElementById('playerNote');
+    note.textContent = `Fetching ${video}/${bitrate} seg_000..004...`;
+    for (let i = 0; i < 5; i++) {
+      const seg = `seg_${String(i).padStart(3, '0')}.ts`;
+      await fetch(`/hls/${video}/${bitrate}/${seg}?client_id=demo-burst`);
+    }
+    note.textContent = `Fetched ${video}/${bitrate} seg_000..004.`;
+    await refresh();
+  }
+
+  function renderContent(rows) {
+    const barsEl = document.getElementById('contentBars');
+    const tbody = document.getElementById('contentTable');
+    if (!rows.length) {
+      barsEl.innerHTML = '<div class="status-line">No segment deliveries logged yet.</div>';
+      tbody.innerHTML = '';
+      return;
+    }
+    const maxReq = Math.max(...rows.map(r => r.total_requests), 1);
+    barsEl.innerHTML = rows.map(r => {
+      const hitW = (100 * r.hits / maxReq).toFixed(1);
+      const missW = (100 * r.misses / maxReq).toFixed(1);
+      return `
+        <div class="bar-row">
+          <div class="bar-meta">
+            <span><strong>${esc(r.video_id)}</strong> · ${esc(r.bitrate)}p</span>
+            <span>${r.hits} hits / ${r.misses} misses (${r.hit_rate_pct}%)</span>
+          </div>
+          <div class="stacked-track">
+            <div class="stacked-hit" style="width:${hitW}%"></div>
+            <div class="stacked-miss" style="width:${missW}%"></div>
+          </div>
+        </div>`;
+    }).join('');
+
+    tbody.innerHTML = rows.map(r => `
+      <tr>
+        <td>${esc(r.video_id)}</td>
+        <td>${esc(r.bitrate)}p</td>
+        <td>${r.total_requests}</td>
+        <td>${r.hits}</td>
+        <td>${r.misses}</td>
+        <td>${r.hit_rate_pct}%</td>
+        <td>${r.avg_latency_ms}</td>
+        <td>${fmtMB(r.backhaul_bytes)}</td>
+      </tr>`).join('');
+  }
+
+  function renderSegments(rows) {
+    const wrap = document.getElementById('segmentCharts');
+    if (!rows.length) {
+      wrap.innerHTML = '<div class="status-line">Waiting for deliveries...</div>';
+      return;
+    }
+    const byVideo = {};
+    for (const r of rows) {
+      (byVideo[r.video_id] ||= []).push(r);
+    }
+    wrap.innerHTML = Object.entries(byVideo).map(([vid, segs]) => {
+      const maxSeg = Math.max(...segs.map(s => s.segment_num), 1);
+      const maxTot = Math.max(...segs.map(s => s.hits + s.misses), 1);
+      const w = 360, h = 90;
+      const barW = Math.max(2, w / (maxSeg + 1));
+      const rects = segs.map(s => {
+        const x = (s.segment_num / (maxSeg + 1)) * w;
+        const missH = (s.misses / maxTot) * h;
+        const hitH = (s.hits / maxTot) * h;
+        return `
+          <rect x="${x.toFixed(1)}" y="${(h - hitH - missH).toFixed(1)}" width="${barW.toFixed(1)}" height="${missH.toFixed(1)}" fill="#f59e0b" />
+          <rect x="${x.toFixed(1)}" y="${(h - hitH).toFixed(1)}" width="${barW.toFixed(1)}" height="${hitH.toFixed(1)}" fill="#22c55e" />`;
+      }).join('');
+      const totHits = segs.reduce((a, s) => a + s.hits, 0);
+      const totMiss = segs.reduce((a, s) => a + s.misses, 0);
+      return `
+        <div class="seg-box">
+          <div class="seg-title">
+            <span>${esc(vid)}</span>
+            <span class="status-line">${totHits} hits · ${totMiss} misses (max seg ${maxSeg})</span>
+          </div>
+          <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none">${rects}</svg>
+        </div>`;
+    }).join('');
+  }
+
+  function renderInventory(inv) {
+    const rows = inv[inventoryTab] || [];
+    const tbody = document.getElementById('inventoryTable');
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="4" class="status-line">No ${esc(inventoryTab)} chunks.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = rows.map(c => `
+      <tr>
+        <td class="mono">${esc(c.chunk_id)}</td>
+        <td>${fmtKB(c.file_size)}</td>
+        <td>${c.hit_count}</td>
+        <td class="mono">${esc((c.last_accessed || '').slice(0, 23))}</td>
+      </tr>`).join('');
+  }
+
+  function renderRecent(rows) {
+    const tbody = document.getElementById('recentTable');
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="status-line">No deliveries yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map(r => `
+      <tr>
+        <td><span class="badge ${r.is_cache_hit ? 'badge-hit' : 'badge-miss'}">${r.is_cache_hit ? 'HIT' : 'MISS'}</span></td>
+        <td class="mono">${esc(r.chunk_id)}</td>
+        <td class="mono">${esc(r.client_id)}</td>
+        <td>${r.latency_ms} ms</td>
+        <td>${esc(r.eviction_policy)}</td>
+      </tr>`).join('');
+  }
+
+  async function refresh() {
+    try {
+      const res = await fetch('/admin/overview');
+      const data = await res.json();
+      latestData = data;
+      const s = data.stats;
+
+      const badge = document.getElementById('policyBadge');
+      badge.textContent = s.eviction_policy;
+      badge.className = `badge badge-${s.eviction_policy}`;
+
+      const pctUsed = s.cache_max_bytes ? Math.min(100, (100 * s.cached_bytes / s.cache_max_bytes)) : 0;
+      document.getElementById('kpiQuota').textContent = `${fmtMB(s.cached_bytes)} / ${(s.cache_max_bytes / (1024 * 1024)).toFixed(0)} MB`;
+      document.getElementById('kpiChunks').textContent = `${s.cached_chunks} cached · ${s.evicted_chunks} evicted`;
+      document.getElementById('quotaFill').style.width = `${pctUsed.toFixed(1)}%`;
+
+      document.getElementById('kpiHitRate').textContent = `${s.hit_rate_pct}%`;
+      document.getElementById('kpiRequests').textContent = `${s.cache_hits} hits / ${s.total_requests} requests`;
+
+      document.getElementById('kpiLatency').textContent = `${s.avg_latency_ms} ms`;
+      document.getElementById('kpiOrigin').textContent = `${s.origin_fetches} origin fetches · ${s.prefetch_fetches} prefetches`;
+
+      const saved = Math.max(0, s.total_bytes_served - s.backhaul_bytes);
+      document.getElementById('kpiSaved').textContent = fmtMB(saved);
+      document.getElementById('kpiOriginBytes').textContent = `${fmtMB(s.total_origin_bytes)} total origin (${fmtMB(s.prefetch_bytes)} prefetch)`;
+
+      document.getElementById('statusLine').textContent =
+        `Origin: ${data.origin_url} · Prefetch: ${s.prefetch_enabled ? 'ON' : 'OFF'} · Updated ${new Date().toLocaleTimeString()}`;
+
+      renderContent(data.content_breakdown);
+      renderSegments(data.segment_stats);
+      renderInventory(data.inventory);
+      renderRecent(data.recent_deliveries);
+    } catch (err) {
+      document.getElementById('statusLine').textContent = `Refresh failed: ${err}`;
+    }
+  }
+
+  setInterval(() => {
+    if (document.getElementById('autoRefresh').checked) refresh();
+  }, 1500);
+  refresh();
+</script>
+</body>
+</html>

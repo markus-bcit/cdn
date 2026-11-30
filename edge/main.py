@@ -1,8 +1,10 @@
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 import db
 from cache_manager import CacheManager, parse_bitrate, parse_segment_num
@@ -32,6 +34,17 @@ def _validate_path_parts(*parts: str) -> None:
             raise HTTPException(status_code=400, detail="Invalid HLS path component")
 
 
+@app.get("/")
+def root():
+    return RedirectResponse(url="/dashboard")
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard():
+    html_path = Path(__file__).resolve().parent / "dashboard.html"
+    return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
+
+
 @app.get("/health")
 def health():
     return {
@@ -46,6 +59,18 @@ def health():
 @app.get("/stats")
 def stats():
     return db.get_stats_summary()
+
+
+@app.get("/admin/overview")
+def admin_overview(inventory_limit: int = 80, recent_limit: int = 30):
+    return {
+        "origin_url": settings.origin_url,
+        "stats": db.get_stats_summary(),
+        "content_breakdown": db.get_content_breakdown(),
+        "segment_stats": db.get_segment_hit_miss(),
+        "inventory": db.get_chunk_inventory(limit=inventory_limit),
+        "recent_deliveries": db.get_recent_deliveries(limit=recent_limit),
+    }
 
 
 @app.post("/admin/reset")
