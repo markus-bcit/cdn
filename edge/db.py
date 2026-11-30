@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import threading
 from contextlib import contextmanager
 from typing import Iterator
 
@@ -7,6 +8,8 @@ from config import settings
 
 # Sub-second UTC timestamp expression so rapid simulated requests preserve ordering.
 _NOW_SQL = "strftime('%Y-%m-%d %H:%M:%f', 'now')"
+_DB_LOCK = threading.RLock()
+_CONN: sqlite3.Connection | None = None
 
 
 def init_db() -> None:
@@ -80,12 +83,17 @@ def init_db() -> None:
 
 @contextmanager
 def get_conn() -> Iterator[sqlite3.Connection]:
-    conn = sqlite3.connect(settings.sqlite_db_path, timeout=30.0, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    try:
-        yield conn
-    finally:
-        conn.close()
+    global _CONN
+    with _DB_LOCK:
+        if _CONN is None:
+            _CONN = sqlite3.connect(
+                settings.sqlite_db_path, timeout=30.0, check_same_thread=False
+            )
+            _CONN.row_factory = sqlite3.Row
+            _CONN.execute("PRAGMA journal_mode=WAL;")
+            _CONN.execute("PRAGMA synchronous=NORMAL;")
+            _CONN.execute("PRAGMA busy_timeout=30000;")
+        yield _CONN
 
 
 def get_cached_chunk(chunk_id: str) -> sqlite3.Row | None:
@@ -140,10 +148,16 @@ def upsert_cached_chunk(
 
 
 def mark_evicted(chunk_id: str) -> None:
+    mark_evicted_many([chunk_id])
+
+
+def mark_evicted_many(chunk_ids: list[str]) -> None:
+    if not chunk_ids:
+        return
     with get_conn() as conn:
-        conn.execute(
+        conn.executemany(
             "UPDATE chunks SET is_cached = 0 WHERE chunk_id = ?;",
-            (chunk_id,),
+            [(cid,) for cid in chunk_ids],
         )
         conn.commit()
 
@@ -161,32 +175,47 @@ def get_eviction_candidates(policy: str, exclude_chunk_id: str | None = None) ->
     with get_conn() as conn:
         if policy == "video_aware":
             # Score chunks so lower score = evicted sooner:
-            # - Early segments (0..3) get a large bonus
-            # - Popular videos (sum of hit_count) get a retention boost
-            # - Tail segments (>= 20) with low hits are penalized so abandoned tails evict first
-            # - Recency acts as a tie-breaker
+            # - Early segments (0..3) get a retention bonus
+            # - Freshly cached/prefetched chunks get an 8s grace window so prefetches aren't evicted before use
+            # - Video popularity and per-chunk hits are capped so one video never pins stale tails forever
+            # - Cold tail segments (>= 20) outside the grace window are penalized to evict first
             rows = conn.execute(
                 """
                 WITH video_pop AS (
                     SELECT video_id, SUM(hit_count) AS total_hits
                     FROM chunks
                     GROUP BY video_id
+                ),
+                age_calc AS (
+                    SELECT
+                        c.chunk_id,
+                        c.file_size,
+                        c.segment_num,
+                        c.hit_count,
+                        c.last_accessed,
+                        COALESCE(vp.total_hits, 0) AS video_hits,
+                        MAX(
+                            0.0,
+                            (julianday('now') - julianday(COALESCE(c.last_accessed, c.cached_at))) * 86400.0
+                        ) AS age_sec
+                    FROM chunks c
+                    LEFT JOIN video_pop vp ON c.video_id = vp.video_id
+                    WHERE c.is_cached = 1
+                      AND (? IS NULL OR c.chunk_id != ?)
                 )
                 SELECT
-                    c.chunk_id,
-                    c.file_size,
+                    chunk_id,
+                    file_size,
                     (
-                        (CASE WHEN c.segment_num <= 3 THEN 50.0 ELSE 0.0 END)
-                        + (COALESCE(vp.total_hits, 0) * 0.5)
-                        + (c.hit_count * 2.0)
-                        - (CASE WHEN c.segment_num >= 20 AND c.hit_count <= 1 THEN 30.0 ELSE 0.0 END)
-                        - ((julianday('now') - julianday(COALESCE(c.last_accessed, c.cached_at))) * 86400.0 * 0.05)
+                        (CASE WHEN segment_num <= 3 THEN 45.0 ELSE 0.0 END)
+                        + (CASE WHEN age_sec <= 8.0 THEN 40.0 ELSE 0.0 END)
+                        + MIN(35.0, video_hits * 0.08)
+                        + MIN(40.0, hit_count * 4.0)
+                        - (CASE WHEN segment_num >= 20 AND hit_count <= 1 AND age_sec > 8.0 THEN 35.0 ELSE 0.0 END)
+                        - (age_sec * 0.5)
                     ) AS retention_score
-                FROM chunks c
-                LEFT JOIN video_pop vp ON c.video_id = vp.video_id
-                WHERE c.is_cached = 1
-                  AND (? IS NULL OR c.chunk_id != ?)
-                ORDER BY retention_score ASC, c.last_accessed ASC;
+                FROM age_calc
+                ORDER BY retention_score ASC, last_accessed ASC;
                 """,
                 (exclude_chunk_id, exclude_chunk_id),
             ).fetchall()

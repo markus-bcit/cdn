@@ -1,0 +1,12 @@
+[project]
+name = "cdn-analytics"
+version = "0.1.0"
+description = "Traffic simulator and DuckDB analytics warehouse for the Edge CDN project"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "duckdb>=1.1.0",
+    "httpx>=0.27.0",
+    "matplotlib>=3.9.0",
+    "pandas>=2.2.0",
+    "seaborn>=0.13.0",
+]

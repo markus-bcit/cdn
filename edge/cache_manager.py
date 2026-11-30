@@ -31,6 +31,7 @@ class CacheManager:
         self._evict_lock = asyncio.Lock()
         self._prefetch_tasks: set[asyncio.Task] = set()
         self._pending_prefetches: set[str] = set()
+        self._prefetch_sem = asyncio.Semaphore(6)
         self._reserved_bytes: int = 0
         os.makedirs(settings.cache_dir, exist_ok=True)
 
@@ -53,6 +54,7 @@ class CacheManager:
                 candidates = db.get_eviction_candidates(
                     settings.eviction_policy, exclude_chunk_id=exclude_chunk_id
                 )
+                evicted_ids: list[str] = []
                 for row in candidates:
                     if current_bytes + incoming_bytes <= settings.cache_max_bytes:
                         break
@@ -64,8 +66,9 @@ class CacheManager:
                             victim_path.unlink()
                     except OSError:
                         pass
-                    db.mark_evicted(victim_id)
+                    evicted_ids.append(victim_id)
                     current_bytes -= victim_size
+                db.mark_evicted_many(evicted_ids)
             self._reserved_bytes += incoming_bytes
 
     async def _store_segment(
@@ -189,28 +192,29 @@ class CacheManager:
         bitrate = parse_bitrate(bitrate_str)
 
         try:
-            async with self._get_lock(chunk_id):
-                if db.get_cached_chunk(chunk_id) is not None and local_path.exists():
-                    return
-                origin_start = time.perf_counter()
-                resp = await http_client.get(f"{settings.origin_url}/{chunk_id}")
-                if resp.status_code != 200:
-                    return
-                data = resp.content
-                origin_latency_ms = round((time.perf_counter() - origin_start) * 1000.0, 2)
-                await self._store_segment(
-                    chunk_id, video_id, segment_num, bitrate, data, is_prefetch=True
-                )
-                db.log_origin_fetch(
-                    chunk_id=chunk_id,
-                    video_id=video_id,
-                    segment_num=segment_num,
-                    bitrate=bitrate,
-                    bytes_fetched=len(data),
-                    is_prefetch=True,
-                    latency_ms=origin_latency_ms,
-                    eviction_policy=settings.eviction_policy,
-                )
+            async with self._prefetch_sem:
+                async with self._get_lock(chunk_id):
+                    if db.get_cached_chunk(chunk_id) is not None and local_path.exists():
+                        return
+                    origin_start = time.perf_counter()
+                    resp = await http_client.get(f"{settings.origin_url}/{chunk_id}")
+                    if resp.status_code != 200:
+                        return
+                    data = resp.content
+                    origin_latency_ms = round((time.perf_counter() - origin_start) * 1000.0, 2)
+                    await self._store_segment(
+                        chunk_id, video_id, segment_num, bitrate, data, is_prefetch=True
+                    )
+                    db.log_origin_fetch(
+                        chunk_id=chunk_id,
+                        video_id=video_id,
+                        segment_num=segment_num,
+                        bitrate=bitrate,
+                        bytes_fetched=len(data),
+                        is_prefetch=True,
+                        latency_ms=origin_latency_ms,
+                        eviction_policy=settings.eviction_policy,
+                    )
         except asyncio.CancelledError:
             raise
         except Exception:

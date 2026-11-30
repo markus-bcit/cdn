@@ -73,11 +73,18 @@ def admin_overview(inventory_limit: int = 80, recent_limit: int = 30):
     }
 
 
+ALLOWED_ORIGIN_URLS = {
+    "http://origin:80/media",
+    "http://toxiproxy:8081/media",
+}
+
+
 @app.post("/admin/reset")
 async def admin_reset(
     policy: str | None = None,
     cache_max_bytes: int | None = None,
     prefetch_enabled: bool | None = None,
+    origin_url: str | None = None,
 ):
     if policy is not None:
         try:
@@ -90,6 +97,14 @@ async def admin_reset(
         settings.cache_max_bytes = cache_max_bytes
     if prefetch_enabled is not None:
         settings.prefetch_enabled = prefetch_enabled
+    if origin_url is not None:
+        normalized_origin = origin_url.rstrip("/")
+        if normalized_origin not in ALLOWED_ORIGIN_URLS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported origin_url '{origin_url}'. Allowed: {sorted(ALLOWED_ORIGIN_URLS)}",
+            )
+        settings.origin_url = normalized_origin
 
     await cache_manager.reset()
     return {
@@ -97,6 +112,7 @@ async def admin_reset(
         "policy": settings.eviction_policy,
         "cache_max_bytes": settings.cache_max_bytes,
         "prefetch_enabled": settings.prefetch_enabled,
+        "origin_url": settings.origin_url,
     }
 
 
