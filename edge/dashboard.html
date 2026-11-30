@@ -100,8 +100,9 @@
       <label class="status-line">
         <input id="autoRefresh" type="checkbox" checked /> Auto-refresh (1.5s)
       </label>
-      <button onclick="resetEdge('lru')">Reset as LRU</button>
-      <button onclick="resetEdge('video_aware')">Reset as Video-Aware</button>
+      <button onclick="resetEdge()">Clear Cache</button>
+      <button onclick="resetEdge('lru')">Reset → LRU</button>
+      <button onclick="resetEdge('video_aware')">Reset → Video-Aware</button>
       <button onclick="checkpointDb()">Checkpoint DB</button>
     </div>
   </header>
@@ -164,7 +165,7 @@
         <button class="primary" onclick="loadPlayer()">Load Stream</button>
         <button class="warn" onclick="fetchBurst()">Fetch seg 0–4</button>
       </div>
-      <div id="playerNote" class="status-line" style="margin-top:6px;">Ready. Stream requests tag client_id=demo-browser.</div>
+      <div id="playerNote" class="status-line" style="margin-top:6px;">Initializing tab viewer ID...</div>
       <video id="hlsVideo" controls muted playsinline></video>
     </div>
   </section>
@@ -211,6 +212,16 @@
   let latestData = null;
   let hlsInstance = null;
 
+  const tabClientId = (() => {
+    let id = sessionStorage.getItem('cdnTabClientId');
+    if (!id) {
+      id = 'tab-' + Math.random().toString(36).slice(2, 6);
+      sessionStorage.setItem('cdnTabClientId', id);
+    }
+    return id;
+  })();
+  document.getElementById('playerNote').textContent = `Ready. This tab tags requests as client_id=${tabClientId}.`;
+
   const fmtMB = (b) => (b / (1024 * 1024)).toFixed(2) + ' MB';
   const fmtKB = (b) => b >= 1024 * 1024 ? fmtMB(b) : (b / 1024).toFixed(0) + ' KB';
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({
@@ -224,8 +235,9 @@
     if (latestData) renderInventory(latestData.inventory);
   }
 
-  async function resetEdge(policy) {
-    await fetch(`/admin/reset?policy=${encodeURIComponent(policy)}`, { method: 'POST' });
+  async function resetEdge(policy = null) {
+    const url = policy ? `/admin/reset?policy=${encodeURIComponent(policy)}` : '/admin/reset';
+    await fetch(url, { method: 'POST' });
     await refresh();
   }
 
@@ -238,7 +250,7 @@
   function loadPlayer() {
     const video = document.getElementById('videoSelect').value;
     const bitrate = document.getElementById('bitrateSelect').value;
-    const url = `/hls/${video}/${bitrate}/index.m3u8?client_id=demo-browser`;
+    const url = `/hls/${video}/${bitrate}/index.m3u8?client_id=${encodeURIComponent(tabClientId)}`;
     const videoEl = document.getElementById('hlsVideo');
     const note = document.getElementById('playerNote');
 
@@ -246,12 +258,12 @@
 
     if (window.Hls && Hls.isSupported()) {
       hlsInstance = new Hls({
-        xhrSetup: (xhr) => { xhr.setRequestHeader('X-Client-Id', 'demo-browser'); }
+        xhrSetup: (xhr) => { xhr.setRequestHeader('X-Client-Id', tabClientId); }
       });
       hlsInstance.loadSource(url);
       hlsInstance.attachMedia(videoEl);
       hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
-        note.textContent = `Playing ${video}/${bitrate} via hls.js`;
+        note.textContent = `Playing ${video}/${bitrate} as ${tabClientId}`;
         videoEl.play().catch(() => {});
       });
       hlsInstance.on(Hls.Events.ERROR, (_, err) => {
@@ -260,7 +272,7 @@
     } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
       videoEl.src = url;
       videoEl.play().catch(() => {});
-      note.textContent = `Playing ${video}/${bitrate} natively.`;
+      note.textContent = `Playing ${video}/${bitrate} natively as ${tabClientId}.`;
     } else {
       note.textContent = 'hls.js unavailable (offline?) — use "Fetch seg 0–4" to test chunks directly.';
     }
@@ -270,12 +282,12 @@
     const video = document.getElementById('videoSelect').value;
     const bitrate = document.getElementById('bitrateSelect').value;
     const note = document.getElementById('playerNote');
-    note.textContent = `Fetching ${video}/${bitrate} seg_000..004...`;
+    note.textContent = `Fetching ${video}/${bitrate} seg_000..004 as ${tabClientId}...`;
     for (let i = 0; i < 5; i++) {
       const seg = `seg_${String(i).padStart(3, '0')}.ts`;
-      await fetch(`/hls/${video}/${bitrate}/${seg}?client_id=demo-burst`);
+      await fetch(`/hls/${video}/${bitrate}/${seg}?client_id=${encodeURIComponent(tabClientId)}`);
     }
-    note.textContent = `Fetched ${video}/${bitrate} seg_000..004.`;
+    note.textContent = `Fetched ${video}/${bitrate} seg_000..004 as ${tabClientId}.`;
     await refresh();
   }
 

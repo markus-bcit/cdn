@@ -139,7 +139,10 @@ async def serve_hls(
         return Response(
             content=resp.content,
             media_type="application/vnd.apple.mpegurl",
-            headers={"X-Cache": "BYPASS"},
+            headers={
+                "X-Cache": "BYPASS",
+                "Cache-Control": "no-store",
+            },
         )
 
     if not filename.endswith(".ts"):
@@ -181,5 +184,6 @@ async def serve_hls(
         headers={
             "X-Cache": "HIT" if is_hit else "MISS",
             "X-Eviction-Policy": settings.eviction_policy,
+            "Cache-Control": "no-store",
         },
     )
