@@ -249,25 +249,25 @@ All data is **synthetically generated** by the traffic simulator with realistic 
 
 ### Week 1 (Nov 3–9): Setup & Media Preparation — 5 hrs
 
-- [ ] Initialize project repo structure under `data-center-design-COMP-7171/project/`
-- [ ] Download 3 Creative Commons test videos (Big Buck Bunny, Tears of Steel, Sintel)
-- [ ] Segment each into HLS chunks at 3 bitrate tiers using `ffmpeg`
-- [ ] Write `docker-compose.yml` with Origin (Nginx) and Edge (Python) containers
-- [ ] Create SQLite schema (`chunks`, `delivery_log` tables)
-- [ ] Verify Origin serves chunks and Edge container can reach it
+- [x] Initialize project repo structure under `cdn/` (`origin/`, `edge/`)
+- [x] Download 3 Creative Commons test videos (Big Buck Bunny, Tears of Steel, Sintel)
+- [x] Segment each into HLS chunks at 3 bitrate tiers using `ffmpeg`
+- [x] Write `docker-compose.yml` with Origin (Nginx) and Edge (Python) containers
+- [x] Create SQLite schema (`chunks`, `delivery_log` tables)
+- [x] Verify Origin serves chunks and Edge container can reach it
 
 ### Week 2 (Nov 10–16): Edge Cache Proxy (LRU Baseline) — 5 hrs
 
-- [ ] Build FastAPI proxy: `GET /hls/{video_id}/{bitrate}/{segment}` 
-- [ ] Implement cache storage with disk quota enforcement (200MB cap)
-- [ ] Implement LRU eviction (evict oldest `last_accessed` when quota full)
-- [ ] Log every request to `delivery_log` table
-- [ ] Basic smoke test: curl a few chunks, verify HIT/MISS behavior
+- [x] Build FastAPI proxy: `GET /hls/{video_id}/{bitrate}/{segment}` 
+- [x] Implement cache storage with disk quota enforcement (200MB cap)
+- [x] Implement LRU eviction (evict oldest `last_accessed` when quota full)
+- [x] Log every request to `delivery_log` table
+- [x] Basic smoke test: curl a few chunks, verify HIT/MISS behavior
 
 ### Week 3 (Nov 17–23): Video-Aware Policy + Traffic Simulator — 5 hrs
 
-- [ ] Implement Video-Aware eviction policy (prefetch, popularity weighting, tail pruning)
-- [ ] Add CLI flag / env var to switch between `lru` and `video_aware` policies
+- [x] Implement Video-Aware eviction policy (prefetch, popularity weighting, tail pruning)
+- [x] Add CLI flag / env var to switch between `lru` and `video_aware` policies
 - [ ] Build traffic simulator script:
   - Zipf popularity distribution across videos
   - Exponential viewer drop-off model

@@ -42,10 +42,11 @@ services:
     container_name: cdn-edge
     restart: unless-stopped
     environment:
-      - ORIGIN_URL=http://origin:80/media
+      - ORIGIN_URL=${ORIGIN_URL:-http://origin:80/media}
       - CACHE_DIR=/app/cache
-      - CACHE_MAX_BYTES=209715200   # 200 MB disk cap
-      - EVICTION_POLICY=lru         # "lru" or "video_aware"
+      - CACHE_MAX_BYTES=${CACHE_MAX_BYTES:-209715200}   # 200 MB disk cap
+      - EVICTION_POLICY=${EVICTION_POLICY:-lru}         # "lru" or "video_aware"
+      - PREFETCH_ENABLED=${PREFETCH_ENABLED:-true}
       - SQLITE_DB_PATH=/app/data/edge.db
     volumes:
       - ./edge:/app

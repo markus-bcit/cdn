@@ -5,9 +5,12 @@ from typing import Iterator
 
 from config import settings
 
+# Sub-second UTC timestamp expression so rapid simulated requests preserve ordering.
+_NOW_SQL = "strftime('%Y-%m-%d %H:%M:%f', 'now')"
+
 
 def init_db() -> None:
-    """Initialize SQLite database in WAL mode with chunks and delivery_log tables."""
+    """Initialize SQLite database in WAL mode with chunks, delivery_log, and origin_fetches tables."""
     db_dir = os.path.dirname(settings.sqlite_db_path)
     if db_dir:
         os.makedirs(db_dir, exist_ok=True)
@@ -16,7 +19,7 @@ def init_db() -> None:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS chunks (
                 chunk_id      TEXT PRIMARY KEY,
                 video_id      TEXT NOT NULL,
@@ -31,10 +34,10 @@ def init_db() -> None:
             """
         )
         conn.execute(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS delivery_log (
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
-                timestamp       DATETIME DEFAULT CURRENT_TIMESTAMP,
+                timestamp       DATETIME DEFAULT ({_NOW_SQL}),
                 client_id       TEXT NOT NULL,
                 chunk_id        TEXT NOT NULL,
                 video_id        TEXT NOT NULL,
@@ -48,10 +51,29 @@ def init_db() -> None:
             """
         )
         conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS origin_fetches (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp       DATETIME DEFAULT ({_NOW_SQL}),
+                chunk_id        TEXT NOT NULL,
+                video_id        TEXT NOT NULL,
+                segment_num     INTEGER NOT NULL,
+                bitrate         INTEGER NOT NULL,
+                bytes_fetched   INTEGER NOT NULL,
+                is_prefetch     INTEGER NOT NULL,
+                latency_ms      REAL NOT NULL,
+                eviction_policy TEXT NOT NULL
+            );
+            """
+        )
+        conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_chunks_cached_access ON chunks (is_cached, last_accessed);"
         )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_delivery_log_ts ON delivery_log (timestamp);"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_origin_fetches_policy ON origin_fetches (eviction_policy, is_prefetch);"
         )
         conn.commit()
 
@@ -77,10 +99,10 @@ def get_cached_chunk(chunk_id: str) -> sqlite3.Row | None:
 def record_cache_hit(chunk_id: str) -> None:
     with get_conn() as conn:
         conn.execute(
-            """
+            f"""
             UPDATE chunks
             SET hit_count = hit_count + 1,
-                last_accessed = CURRENT_TIMESTAMP
+                last_accessed = {_NOW_SQL}
             WHERE chunk_id = ?;
             """,
             (chunk_id,),
@@ -94,23 +116,25 @@ def upsert_cached_chunk(
     segment_num: int,
     bitrate: int,
     file_size: int,
+    is_prefetch: bool = False,
 ) -> None:
+    hit_increment = 0 if is_prefetch else 1
     with get_conn() as conn:
         conn.execute(
-            """
+            f"""
             INSERT INTO chunks (
                 chunk_id, video_id, segment_num, bitrate, file_size,
                 is_cached, hit_count, last_accessed, cached_at
             )
-            VALUES (?, ?, ?, ?, ?, 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            VALUES (?, ?, ?, ?, ?, 1, ?, {_NOW_SQL}, {_NOW_SQL})
             ON CONFLICT(chunk_id) DO UPDATE SET
                 file_size = excluded.file_size,
                 is_cached = 1,
-                hit_count = chunks.hit_count + 1,
-                last_accessed = CURRENT_TIMESTAMP,
-                cached_at = CURRENT_TIMESTAMP;
+                hit_count = chunks.hit_count + ?,
+                last_accessed = {_NOW_SQL},
+                cached_at = {_NOW_SQL};
             """,
-            (chunk_id, video_id, segment_num, bitrate, file_size),
+            (chunk_id, video_id, segment_num, bitrate, file_size, hit_increment, hit_increment),
         )
         conn.commit()
 
@@ -194,12 +218,12 @@ def log_delivery(
 ) -> None:
     with get_conn() as conn:
         conn.execute(
-            """
+            f"""
             INSERT INTO delivery_log (
-                client_id, chunk_id, video_id, segment_num, bitrate,
+                timestamp, client_id, chunk_id, video_id, segment_num, bitrate,
                 is_cache_hit, latency_ms, bytes_served, eviction_policy
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+            VALUES ({_NOW_SQL}, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             (
                 client_id,
@@ -216,10 +240,69 @@ def log_delivery(
         conn.commit()
 
 
+def log_origin_fetch(
+    chunk_id: str,
+    video_id: str,
+    segment_num: int,
+    bitrate: int,
+    bytes_fetched: int,
+    is_prefetch: bool,
+    latency_ms: float,
+    eviction_policy: str,
+) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            f"""
+            INSERT INTO origin_fetches (
+                timestamp, chunk_id, video_id, segment_num, bitrate,
+                bytes_fetched, is_prefetch, latency_ms, eviction_policy
+            )
+            VALUES ({_NOW_SQL}, ?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            (
+                chunk_id,
+                video_id,
+                segment_num,
+                bitrate,
+                bytes_fetched,
+                1 if is_prefetch else 0,
+                latency_ms,
+                eviction_policy,
+            ),
+        )
+        conn.commit()
+
+
+def reset_db() -> None:
+    """Clear cached chunk metadata and telemetry logs for a clean experiment run."""
+    with get_conn() as conn:
+        conn.execute("DELETE FROM delivery_log;")
+        conn.execute("DELETE FROM origin_fetches;")
+        conn.execute("DELETE FROM chunks;")
+        conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('delivery_log', 'origin_fetches');")
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+
+
+def checkpoint_wal() -> None:
+    """Flush SQLite WAL frames into the main database file before host-side snapshots."""
+    with get_conn() as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+
+
 def get_stats_summary() -> dict:
     with get_conn() as conn:
         cache_row = conn.execute(
-            "SELECT COUNT(*) AS cached_chunks, COALESCE(SUM(file_size), 0) AS cached_bytes FROM chunks WHERE is_cached = 1;"
+            """
+            SELECT
+                COUNT(*) AS cached_chunks,
+                COALESCE(SUM(file_size), 0) AS cached_bytes
+            FROM chunks
+            WHERE is_cached = 1;
+            """
+        ).fetchone()
+        evicted_row = conn.execute(
+            "SELECT COUNT(*) AS evicted_chunks FROM chunks WHERE is_cached = 0;"
         ).fetchone()
         log_row = conn.execute(
             """
@@ -232,18 +315,34 @@ def get_stats_summary() -> dict:
             FROM delivery_log;
             """
         ).fetchone()
+        origin_row = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS origin_fetches,
+                COALESCE(SUM(is_prefetch), 0) AS prefetch_fetches,
+                COALESCE(SUM(CASE WHEN is_prefetch = 1 THEN bytes_fetched ELSE 0 END), 0) AS prefetch_bytes,
+                COALESCE(SUM(bytes_fetched), 0) AS total_origin_bytes
+            FROM origin_fetches;
+            """
+        ).fetchone()
 
     total_req = int(log_row["total_requests"])
     hits = int(log_row["cache_hits"])
     return {
         "eviction_policy": settings.eviction_policy,
+        "prefetch_enabled": settings.prefetch_enabled,
         "cache_max_bytes": settings.cache_max_bytes,
         "cached_chunks": int(cache_row["cached_chunks"]),
         "cached_bytes": int(cache_row["cached_bytes"]),
+        "evicted_chunks": int(evicted_row["evicted_chunks"]),
         "total_requests": total_req,
         "cache_hits": hits,
         "hit_rate_pct": round(100.0 * hits / total_req, 2) if total_req else 0.0,
         "avg_latency_ms": round(float(log_row["avg_latency_ms"]), 2),
         "total_bytes_served": int(log_row["total_bytes_served"]),
         "backhaul_bytes": int(log_row["backhaul_bytes"]),
+        "origin_fetches": int(origin_row["origin_fetches"]),
+        "prefetch_fetches": int(origin_row["prefetch_fetches"]),
+        "prefetch_bytes": int(origin_row["prefetch_bytes"]),
+        "total_origin_bytes": int(origin_row["total_origin_bytes"]),
     }

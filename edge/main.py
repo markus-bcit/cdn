@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 
 import db
 from cache_manager import CacheManager, parse_bitrate, parse_segment_num
-from config import settings
+from config import settings, validate_policy
 
 cache_manager = CacheManager()
 http_client: httpx.AsyncClient | None = None
@@ -26,14 +26,59 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Edge Cache Proxy", lifespan=lifespan)
 
 
+def _validate_path_parts(*parts: str) -> None:
+    for part in parts:
+        if not part or ".." in part or "/" in part or "\\" in part:
+            raise HTTPException(status_code=400, detail="Invalid HLS path component")
+
+
 @app.get("/health")
 def health():
-    return {"status": "healthy", "policy": settings.eviction_policy}
+    return {
+        "status": "healthy",
+        "policy": settings.eviction_policy,
+        "prefetch_enabled": settings.prefetch_enabled,
+        "cache_max_bytes": settings.cache_max_bytes,
+        "origin_url": settings.origin_url,
+    }
 
 
 @app.get("/stats")
 def stats():
     return db.get_stats_summary()
+
+
+@app.post("/admin/reset")
+async def admin_reset(
+    policy: str | None = None,
+    cache_max_bytes: int | None = None,
+    prefetch_enabled: bool | None = None,
+):
+    if policy is not None:
+        try:
+            settings.eviction_policy = validate_policy(policy)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if cache_max_bytes is not None:
+        if cache_max_bytes <= 0:
+            raise HTTPException(status_code=400, detail="cache_max_bytes must be positive")
+        settings.cache_max_bytes = cache_max_bytes
+    if prefetch_enabled is not None:
+        settings.prefetch_enabled = prefetch_enabled
+
+    await cache_manager.reset()
+    return {
+        "status": "reset",
+        "policy": settings.eviction_policy,
+        "cache_max_bytes": settings.cache_max_bytes,
+        "prefetch_enabled": settings.prefetch_enabled,
+    }
+
+
+@app.post("/admin/checkpoint")
+def admin_checkpoint():
+    db.checkpoint_wal()
+    return {"status": "checkpointed", "stats": db.get_stats_summary()}
 
 
 @app.get("/hls/{video_id}/{bitrate}/{filename}")
@@ -46,6 +91,8 @@ async def serve_hls(
 ):
     if http_client is None:
         raise HTTPException(status_code=503, detail="Proxy not initialized")
+
+    _validate_path_parts(video_id, bitrate, filename)
 
     resolved_client = (
         client_id
