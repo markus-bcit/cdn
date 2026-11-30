@@ -98,7 +98,7 @@
     </div>
     <div class="controls">
       <label class="status-line">
-        <input id="autoRefresh" type="checkbox" checked /> Auto-refresh (1.5s)
+        <input id="autoRefresh" type="checkbox" checked /> Auto-refresh (250ms)
       </label>
       <button onclick="resetEdge()">Clear Cache</button>
       <button onclick="resetEdge('lru')">Reset → LRU</button>
@@ -397,9 +397,12 @@
       </tr>`).join('');
   }
 
+  let refreshing = false;
   async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
     try {
-      const res = await fetch('/admin/overview');
+      const res = await fetch('/admin/overview', { cache: 'no-store' });
       const data = await res.json();
       latestData = data;
       const s = data.stats;
@@ -432,12 +435,14 @@
       renderRecent(data.recent_deliveries);
     } catch (err) {
       document.getElementById('statusLine').textContent = `Refresh failed: ${err}`;
+    } finally {
+      refreshing = false;
     }
   }
 
   setInterval(() => {
-    if (document.getElementById('autoRefresh').checked) refresh();
-  }, 1500);
+    if (!document.hidden && document.getElementById('autoRefresh').checked) refresh();
+  }, 250);
   refresh();
 </script>
 </body>
