@@ -280,7 +280,7 @@ All data is **synthetically generated** by the traffic simulator with realistic 
 - [x] Run traffic simulator against Video-Aware policy → export delivery_log
 - [x] Build ETL script: SQLite `delivery_log` → DuckDB star schema (fact + 3 dims)
 - [x] Write and execute the 3 OLAP queries (rollup, drilldown, policy comparison)
-- [ ] Generate benchmark plots:
+- [x] Generate benchmark plots:
   - Cache Hit Rate (%) — LRU vs. Video-Aware (bar chart)
   - Backhaul Bandwidth Saved (MB) — by hour and policy (line chart)
   - Viewer Drop-Off Curve — segment number vs. unique viewers (line chart)
@@ -294,8 +294,8 @@ All data is **synthetically generated** by the traffic simulator with realistic 
   - Experimental methodology
   - Results with annotated charts
   - Conclusions and future work
-- [ ] Prepare presentation slides (10–15 min demo)
-- [ ] Record or script a live demo walkthrough
+- [x] Prepare presentation slides (10–15 min demo)
+- [x] Record or script a live demo walkthrough
 - [ ] Clean up repo, write README with setup instructions
 
 ---
