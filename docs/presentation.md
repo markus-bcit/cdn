@@ -46,7 +46,49 @@ flowchart TB
 
 ---
 
-## 3. Daily Traffic Patterns & Peak Hours
+## 3. Tech Stack & Code Glimpse
+
+| Layer | Language / Tool | What It Runs |
+|---|---|---|
+| **Edge Proxy & Simulator** | **Python** (`FastAPI`, `asyncio`, `httpx`) | Async HLS segment proxy, concurrent viewer simulator, ETL pipeline |
+| **Edge Metadata & Warehouse** | **SQL** (`SQLite` WAL + `DuckDB`) | Edge chunk tracking, Star Schema tables, analytical `ROLLUP` queries |
+| **Media, Backhaul & Infra** | **Docker Compose**, **Nginx**, **`ffmpeg`**, **Toxiproxy** | HLS video chunking, `2 MB/s` bandwidth cap, `120ms` link delay, single-command stack |
+| **Dashboards & Charts** | **HTML / JS** (`hls.js`) + **Matplotlib / Seaborn** | Live browser video monitor (`:8000`) & interactive DuckDB analytics UI (`:8050`) |
+
+**Python — Edge Cache Lookup & Request Coalescing (`edge/cache_manager.py`):**
+
+```python
+async with self._get_lock(chunk_id):
+    cached = db.get_cached_chunk(chunk_id)
+    if cached is not None and local_path.exists():
+        async with aiofiles.open(local_path, "rb") as f:
+            data = await f.read()
+        db.record_cache_hit(chunk_id)
+        return data, True  # Cache HIT
+
+    resp = await http_client.get(f"{settings.origin_url}/{chunk_id}")
+    await self._store_segment(chunk_id, video_id, segment_num, bitrate, resp.content, is_prefetch=False)
+    return resp.content, False  # Cache MISS (fetched from Origin)
+```
+
+**SQL — Hourly Bandwidth Savings Rollup (`warehouse/queries.sql`):**
+
+```sql
+SELECT
+    f.eviction_policy,
+    dc.video_title,
+    dt.hour,
+    ROUND(100.0 * SUM(f.is_cache_hit) / COUNT(*), 1) AS hit_rate_pct,
+    ROUND((SUM(f.bytes_served) - SUM(f.backhaul_bytes)) / 1048576.0, 2) AS backhaul_mb_saved
+FROM fact_chunk_delivery f
+JOIN dim_content dc ON f.content_key = dc.content_key
+JOIN dim_time dt    ON f.time_key = dt.time_key
+GROUP BY ROLLUP (f.eviction_policy, dc.video_title, dt.hour);
+```
+
+---
+
+## 4. Daily Traffic Patterns & Peak Hours
 
 To study a realistic transit day without waiting 24 hours, we compressed a full day's viewing cycle—quiet overnight hours, a morning commute bump (`7–9 AM`), a calm afternoon, and a heavy evening surge (`5–10 PM`).
 
@@ -57,7 +99,7 @@ To study a realistic transit day without waiting 24 hours, we compressed a full 
 
 ---
 
-## 4. What Content Drives Traffic & Bandwidth?
+## 5. What Content Drives Traffic & Bandwidth?
 
 Understanding *what* people watch—and *how long* they stay—is the core job of the data warehouse:
 
@@ -68,7 +110,7 @@ Understanding *what* people watch—and *how long* they stay—is the core job o
 
 ---
 
-## 5. How Viewers Actually Watch (Drop-Off & Genre Trends)
+## 6. How Viewers Actually Watch (Drop-Off & Genre Trends)
 
 ![Viewer Drop-Off Curves](../warehouse/charts/04_viewer_dropoff_curve.png)
 
@@ -81,7 +123,7 @@ Understanding *what* people watch—and *how long* they stay—is the core job o
 
 ---
 
-## 6. Turning Insights Into Smarter Caching
+## 7. Turning Insights Into Smarter Caching
 
 Using those drop-off and popularity patterns from the warehouse, we tested upgrading the edge node from **standard recency caching (LRU)** to a **video-aware strategy** (protecting opening segments, pruning abandoned endings, and preloading the next 6-second chunk):
 
@@ -98,7 +140,7 @@ Using those drop-off and popularity patterns from the warehouse, we tested upgra
 
 ---
 
-## 7. How the Data Warehouse Organizes Everything
+## 8. How the Data Warehouse Organizes Everything
 
 To make slicing by video, quality, hour, and viewer effortless, the warehouse follows a classic **Star Schema** centered on chunk delivery events:
 
