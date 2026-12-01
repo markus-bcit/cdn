@@ -1,6 +1,7 @@
 """Interactive DuckDB Warehouse Analytics Dashboard & OLAP Explorer (COMP 8071)."""
 
 import argparse
+from contextlib import asynccontextmanager
 from pathlib import Path
 import re
 import time
@@ -14,13 +15,28 @@ import uvicorn
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = REPO_ROOT / "warehouse" / "cdn_warehouse.duckdb"
+DEFAULT_MANIFEST = REPO_ROOT / "simulator" / "data" / "run_manifest.json"
 CHARTS_DIR = REPO_ROOT / "warehouse" / "charts"
 QUERIES_PATH = REPO_ROOT / "warehouse" / "queries.sql"
 HTML_PATH = Path(__file__).resolve().parent / "analytics.html"
 
-app = FastAPI(title="Edge CDN Data Warehouse — COMP 8071")
-if CHARTS_DIR.exists():
-    app.mount("/charts", StaticFiles(directory=str(CHARTS_DIR)), name="charts")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if not DEFAULT_DB.exists() and DEFAULT_MANIFEST.exists():
+        from warehouse.etl import build_warehouse
+
+        build_warehouse(manifest_path=DEFAULT_MANIFEST, duckdb_path=DEFAULT_DB)
+    if DEFAULT_DB.exists() and not any(CHARTS_DIR.glob("*.png")):
+        from warehouse.plots import generate_all_charts
+
+        generate_all_charts(db_path=DEFAULT_DB, out_dir=CHARTS_DIR)
+    yield
+
+
+app = FastAPI(title="Edge CDN Data Warehouse — COMP 8071", lifespan=lifespan)
+CHARTS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/charts", StaticFiles(directory=str(CHARTS_DIR)), name="charts")
 
 
 class QueryRequest(BaseModel):

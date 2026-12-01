@@ -6,19 +6,15 @@ This script walks through both **COMP 7171** (Edge CDN proxy, SQLite WAL cache, 
 
 ## Pre-Demo Checklist (2 Minutes Before Presenting)
 
-1. Confirm Docker containers are running (`cdn-origin`, `cdn-edge`, `cdn-toxiproxy`):
+1. Start all 4 Docker services (`cdn-origin`, `cdn-toxiproxy`, `cdn-edge`, `cdn-warehouse`) with one command:
    ```bash
    docker compose up -d
    curl -s http://localhost:8000/health
    ```
-2. Start the COMP 8071 Warehouse Analytics server (if not already running):
-   ```bash
-   uv run python -m warehouse.app --port 8050
-   ```
-3. Open **3 browser tabs**:
+2. Open **3 browser tabs**:
    - **Tab 1:** `http://localhost:8000/dashboard` (Edge Admin Monitor) — click **`Reset → LRU`** so the cache starts clean (`0 / 200 MB`, `0` requests).
    - **Tab 2:** `http://localhost:8000/dashboard` (a second viewer tab—note it gets its own unique `tab-xxxx` `client_id`).
-   - **Tab 3:** `http://localhost:8050` (COMP 8071 DuckDB Warehouse Analytics UI).
+   - **Tab 3:** `http://localhost:8050` (COMP 8071 DuckDB Warehouse Analytics UI, served by `cdn-warehouse`).
 
 *(Offline backup note: if presentation room Wi-Fi blocks `hls.js` from jsDelivr, the **`Fetch seg 0–4`** button on `/dashboard` runs 100% locally against `cdn-edge`.)*
 
@@ -57,13 +53,13 @@ Switch to **Tab 1** (`http://localhost:8000/dashboard`):
 
 ---
 
-## Part 3: 24-Hour Diurnal Warehouse & OLAP Analytics (~4.5 min)
+## Part 3: 24-Hour Warehouse & OLAP Analytics (~4.5 min)
 
 Switch to **Tab 3** (`http://localhost:8050`):
 
 - **Transition:** *"A few browser tabs show the mechanism clearly, so to stress-test the `200 MiB` quota under real eviction pressure, we replayed a seeded 24-hour diurnal workload (`446` viewer sessions, `17,854` segment requests per policy, `120ms ± 30ms` Toxiproxy RTT) and loaded all `35,708` delivery rows into DuckDB."*
 
-1. **Executive Overview tab:**
+1. **Overview tab:**
    - Walk through the **4 KPI Delta Cards**:
      - **Hit Rate:** `31.7%` (`LRU`) → **`93.2%` (`Video-Aware`)** (`+61.5` percentage points)
      - **Avg Latency:** `278.4 ms` → **`53.6 ms`** (**`5.2×` faster**; P95 drops from `1,164.9 ms` → `295.9 ms`)

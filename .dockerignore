@@ -1,0 +1,13 @@
+.git/
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+*.duckdb
+origin/
+edge/cache_data/
+edge/data/
+simulator/data/
+warehouse/charts/

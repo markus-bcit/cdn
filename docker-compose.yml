@@ -60,3 +60,17 @@ services:
     depends_on:
       origin:
         condition: service_healthy
+
+  warehouse:
+    build:
+      context: .
+      dockerfile: warehouse/Dockerfile
+    container_name: cdn-warehouse
+    restart: unless-stopped
+    volumes:
+      - ./warehouse:/app/warehouse
+      - ./simulator:/app/simulator:ro
+    ports:
+      - "8050:8050"
+    networks:
+      - edge_net
