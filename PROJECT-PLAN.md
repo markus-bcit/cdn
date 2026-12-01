@@ -268,7 +268,7 @@ All data is **synthetically generated** by the traffic simulator with realistic 
 
 - [x] Implement Video-Aware eviction policy (prefetch, popularity weighting, tail pruning)
 - [x] Add CLI flag / env var to switch between `lru` and `video_aware` policies
-- [ ] Build traffic simulator script:
+- [x] Build traffic simulator script:
   - Zipf popularity distribution across videos
   - Exponential viewer drop-off model
   - 20–50 concurrent async clients
@@ -276,10 +276,10 @@ All data is **synthetically generated** by the traffic simulator with realistic 
 
 ### Week 4 (Nov 24–30): Warehouse ETL + OLAP Queries + Benchmarks — 5 hrs
 
-- [ ] Run traffic simulator against LRU policy → export delivery_log
-- [ ] Run traffic simulator against Video-Aware policy → export delivery_log
-- [ ] Build ETL script: SQLite `delivery_log` → DuckDB star schema (fact + 3 dims)
-- [ ] Write and execute the 3 OLAP queries (rollup, drilldown, policy comparison)
+- [x] Run traffic simulator against LRU policy → export delivery_log
+- [x] Run traffic simulator against Video-Aware policy → export delivery_log
+- [x] Build ETL script: SQLite `delivery_log` → DuckDB star schema (fact + 3 dims)
+- [x] Write and execute the 3 OLAP queries (rollup, drilldown, policy comparison)
 - [ ] Generate benchmark plots:
   - Cache Hit Rate (%) — LRU vs. Video-Aware (bar chart)
   - Backhaul Bandwidth Saved (MB) — by hour and policy (line chart)
